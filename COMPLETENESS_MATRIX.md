@@ -2,14 +2,14 @@
 
 AI Infrastructure Curriculum · Level 35 · [learning](https://github.com/ai-infra-curriculum/ai-infra-inference-engineer-learning) · [solutions](https://github.com/ai-infra-curriculum/ai-infra-inference-engineer-solutions)
 
-_Generated 2026-11-22 by `aicg org completeness`._
+_Generated 2026-11-29 by `aicg org completeness`._
 
-**Overall: 92%**
+**Overall: 88%**
 
 | | Progress | Count |
 |---|---|---|
 | Learning | `██████████` 100% | 14/14 modules complete |
-| Solutions | `████████░░` 84% | 52/62 exercises solved |
+| Solutions | `████████░░` 76% | 52/68 exercises solved |
 
 ## Modules
 
@@ -23,7 +23,7 @@ _Generated 2026-11-22 by `aicg org completeness`._
 | `mod-106-multi-model-and-adapter-serving` | ✅ Complete | 28,044 | 6 | 5 | — | 0/5 |
 | `mod-107-distributed-inference-topologies` | ✅ Complete | 26,874 | 7 | 2 | — | 2/2 |
 | `mod-108-speculative-decoding-ops` | ✅ Complete | 27,506 | 6 | 4 | — | 4/4 |
-| `mod-109-autoscaling-fleet-and-resilience` | ✅ Complete | 25,664 | 7 | 0 | — | 0/0 |
+| `mod-109-autoscaling-fleet-and-resilience` | ✅ Complete | 42,225 | 7 | 6 | — | 0/6 |
 | `mod-110-observability-slo-and-cost` | ✅ Complete | 26,803 | 7 | 3 | — | 3/3 |
 | `mod-111-inference-api-and-protocols` | ✅ Complete | 28,894 | 7 | 5 | — | 5/5 |
 | `mod-112-multimodal-and-emerging-serving` | ✅ Complete | 28,201 | 6 | 6 | — | 6/6 |
