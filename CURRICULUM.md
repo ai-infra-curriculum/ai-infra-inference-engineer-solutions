@@ -24,3 +24,11 @@ Navigation for reference implementations in this repository. Paired to [`ai-infr
 |---|---|
 
 _No project solutions on disk yet._
+
+## Shipped (autonomous)
+
+Auto-appended by the AICG runner. One row per verified work item. Edit the rest of the document by hand; this section is additive only.
+
+| Date | Work ID | Scope | Title |
+|---|---|---|---|
+| 2026-12-01 | `fill-mod-109-autoscaling-fleet-and-resilience-solutions` | `mod-109-autoscaling-fleet-and-resilience` | Fill mod-109-autoscaling-fleet-and-resilience module exercise solutions |
