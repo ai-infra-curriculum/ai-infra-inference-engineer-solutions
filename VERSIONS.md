@@ -1,5 +1,12 @@
 # Versions
 
+## 2026-12
+
+| Date | Work ID | Scope | Title |
+|---|---|---|---|
+| 2026-12-01 | `fill-mod-109-autoscaling-fleet-and-resilience-solutions` | `mod-109-autoscaling-fleet-and-resilience` | Fill mod-109-autoscaling-fleet-and-resilience module exercise solutions |
+
+
 ## 2026-11
 
 | Date | Work ID | Scope | Title |
