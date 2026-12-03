@@ -348,11 +348,17 @@ class LoaderCache:
             return la
 
     def _fetch_and_register(self, la: LoadedAdapter, spec: AdapterSpec) -> None:
-        # `get_or_load` already enforced `spec.base_pin == self._base_rev`,
-        # so by the time we reach a fetch the pin has been validated.
         local = os.path.join(self._cache_dir, spec.alias, spec.version)
         self._store.fetch(spec.uri, local)
         verify_sha256(local, spec.sha256)
+        # Defense in depth: `get_or_load` already rejects mismatched pins
+        # before any fetch, but re-verify `spec.base_pin` against the
+        # engine's base revision immediately before `engine.register` so a
+        # catalogue entry rewritten mid-fetch — or any future caller that
+        # bypasses `get_or_load` — cannot slip an adapter trained against
+        # a different base into the engine.
+        if spec.base_pin != self._base_rev:
+            raise BasePinMismatchError(spec.alias, spec.base_pin, self._base_rev)
         self._make_room(spec.alias)           # reserve a slot; may evict LRU
         self._engine.register(spec.alias, local)
         with la.lock:
@@ -362,12 +368,19 @@ class LoaderCache:
         la.fetch_event.set()
 
     def _make_room(self, incoming: str) -> None:
-        # Capacity reservation: FETCHING and DRAINING count as occupying a
-        # slot (alongside RESIDENT), so two concurrent cold loads cannot
-        # both pass the capacity check and overshoot `max_resident`.
-        # Lock scopes do not overlap: we snapshot the LRU candidate list
-        # under `self._mu`, release it, and only then take each candidate's
-        # `la.lock` to commit the `DRAINING` transition.
+        # Reserve capacity under `self._mu` so two concurrent cold loads
+        # cannot both pass the capacity check and overshoot `max_resident`.
+        # `FETCHING` and `DRAINING` count as occupying a slot alongside
+        # `RESIDENT`, and the victim's `DRAINING` flip is committed BEFORE
+        # releasing `self._mu`, so a second thread entering `_make_room`
+        # already sees the reservation and will pick a different victim
+        # (or raise `CapacityError` if none remain).
+        #
+        # Lock order: `self._mu` → `la.lock`. Admission paths in
+        # `get_or_load` only take `self._mu` AFTER releasing `la.lock`
+        # (see `_touch_order`), so the reverse `la.lock` → `self._mu`
+        # order is never used — no AB/BA deadlock.
+        victim: str | None = None
         with self._mu:
             occupying = sum(
                 1 for alias, other in self._by_alias.items()
@@ -376,22 +389,20 @@ class LoaderCache:
             )
             if occupying < self._max:
                 return
-            candidates = [a for a in self._order.keys() if a != incoming]
-
-        victim: str | None = None
-        for alias in candidates:
-            la = self._by_alias.get(alias)
-            if la is None:
-                continue
-            with la.lock:
-                if la.state == State.RESIDENT and la.inflight == 0:
-                    la.state = State.DRAINING
-                    la.drain_event.clear()
-                    victim = alias
-                    break
-
-        if victim is None:
-            raise CapacityError("no evictable adapters; all have inflight > 0")
+            for alias in list(self._order.keys()):
+                if alias == incoming:
+                    continue
+                la = self._by_alias.get(alias)
+                if la is None:
+                    continue
+                with la.lock:
+                    if la.state == State.RESIDENT and la.inflight == 0:
+                        la.state = State.DRAINING
+                        la.drain_event.clear()
+                        victim = alias
+                        break
+            if victim is None:
+                raise CapacityError("no evictable adapters; all have inflight > 0")
 
         # Unregister victim OUTSIDE both locks. Admitters observing
         # DRAINING wait on drain_event rather than un-draining, so this
@@ -421,25 +432,30 @@ Six parts of this are worth calling out:
   in-flight network call — the eviction thread has already released
   `la.lock` and would proceed to `unregister` regardless of a late state
   flip — so we wait it out instead.
-- **Non-overlapping lock scopes.** `self._mu` and per-adapter `la.lock`
-  are never held together. The resident fast path releases `la.lock`
-  before calling `_touch_order` (which takes `self._mu`), and
-  `_make_room` snapshots the LRU candidate list under `self._mu`,
-  releases it, and only then takes each candidate's `la.lock` to commit
-  the `DRAINING` transition. Because no code path overlaps the two
-  locks, an AB/BA deadlock between an admitting request and a concurrent
-  eviction is structurally impossible.
-- **Slot reservation.** `_make_room` counts `FETCHING` and `DRAINING`
-  entries as occupying a slot (not just `RESIDENT`), and performs that
-  count under `self._mu` so it sees a consistent snapshot. Two
-  concurrent cold loads therefore cannot both pass the capacity check
-  and overshoot `max_resident`: one wins the slot and the other either
-  finds an evictable LRU victim or raises `CapacityError` and retries.
+- **Consistent lock order (`self._mu` → `la.lock`).** `_make_room` takes
+  `self._mu` first and briefly nests `la.lock` to commit the `DRAINING`
+  transition before releasing `self._mu`. The admission fast path in
+  `get_or_load` holds only `la.lock` and releases it before `_touch_order`
+  takes `self._mu`, so the reverse `la.lock` → `self._mu` order is
+  never used — AB/BA deadlock between an admitting request and a
+  concurrent eviction is structurally impossible.
+- **Slot reservation under the cache lock.** `_make_room` counts
+  `FETCHING` and `DRAINING` entries as occupying a slot (not just
+  `RESIDENT`), and commits the victim's `DRAINING` flip **before**
+  releasing `self._mu`. The reservation is therefore visible to any
+  concurrent `_make_room` caller the moment `self._mu` is released, so
+  two concurrent cold loads cannot both pass the capacity check and
+  overshoot `max_resident`: one wins the slot and the other either
+  picks a different LRU victim or raises `CapacityError` and retries.
 - **Base-pin enforcement.** `get_or_load` re-resolves the catalogue on
   every call and rejects the request with `BasePinMismatchError` if
   `spec.base_pin` disagrees with the engine's base revision (cached at
   construction). This fires even for already-resident adapters, so a
-  drifted catalogue entry cannot be served.
+  drifted catalogue entry cannot be served. `_fetch_and_register`
+  re-checks the pin immediately before calling `engine.register` as
+  defense in depth, so an adapter trained against a different base can
+  never reach the engine even if the catalogue is rewritten mid-fetch
+  or a future caller bypasses `get_or_load`.
 - **Single-flight fetch.** When multiple requests arrive for an absent
   adapter, only the first sets `state = FETCHING` and performs the pull;
   the others wait on `fetch_event`. Ten concurrent requests for a cold
