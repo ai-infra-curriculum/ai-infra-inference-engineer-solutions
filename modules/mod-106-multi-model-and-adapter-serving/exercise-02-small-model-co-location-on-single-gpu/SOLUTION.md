@@ -289,8 +289,8 @@ Score each item 0 / 1 / 2. Passing: ≥ 10 / 16.
   for A100 profiles (1g.5gb, 2g.10gb, 3g.20gb, 7g.40gb) does not translate
   directly to H100 (1g.10gb, 2g.20gb, 3g.40gb, 7g.80gb). Verify the exact
   profile list for the deployed GPU family.
-- **Ignoring HBM sizing per instance.** The engine's weights + activations
-  + KV-cache working set must fit in the MIG partition. A 7B model in bf16
+- **Ignoring HBM sizing per instance.** The engine's weights + activations +
+  KV-cache working set must fit in the MIG partition. A 7B model in bf16
   weights alone is ~14 GB; add KV for the target context length (which
   grows linearly in context × layers × heads) before choosing a profile.
 - **Co-locating cross-trust tenants under MPS.** Even if both tenants are

@@ -512,5 +512,5 @@ Score each item 0 / 1 / 2. Passing: ≥ 10 / 16.
   SHA.
 - [nist-ai-rmf](https://www.nist.gov/itl/ai-risk-management-framework) —
   the **Govern** function requires that artefact provenance and lifecycle
-  controls be documented and enforced in code; the catalogue + SHA check
-  + audit log form that enforcement surface.
+  controls be documented and enforced in code; the catalogue + SHA check +
+  audit log form that enforcement surface.
