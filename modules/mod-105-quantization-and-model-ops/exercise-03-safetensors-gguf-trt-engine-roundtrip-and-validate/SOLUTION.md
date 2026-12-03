@@ -197,8 +197,8 @@ Fix a prompt set upfront. A reasonable size is 20–50 short prompts with
 Each runner reads `prompts.jsonl`, runs with `temperature=0`, `top_p=1`, no sampling,
 and writes `{"id", "prompt", "output_text", "output_tokens"}` into its JSONL output.
 
-**HF reference runner** (`run_hf.py`): `transformers.AutoModelForCausalLM.from_pretrained(..., torch_dtype=torch.float16)`
-+ `.generate(do_sample=False)`. This is the baseline of record.
+**HF reference runner** (`run_hf.py`): `transformers.AutoModelForCausalLM.from_pretrained(..., torch_dtype=torch.float16)`,
+then `.generate(do_sample=False)`. This is the baseline of record.
 
 **llama.cpp runner** (`run_llamacpp.py`): use the Python binding (`llama_cpp.Llama`)
 or shell out to `llama-cli -ngl N -p ... -n max_tokens --temp 0 --seed 0`. Run twice:
@@ -323,7 +323,7 @@ Score 0 / 1 / 2. Passing: ≥ 18 / 24.
   [github.com/huggingface/safetensors](https://github.com/huggingface/safetensors)
   (practitioner implementation).
 - llama.cpp project — GGUF format, `convert_hf_to_gguf.py`, `llama-quantize`,
-  k-quants (Q*_K_*) descriptions:
+  k-quants (`Q*_K_*`) descriptions:
   [github.com/ggerganov/llama.cpp](https://github.com/ggerganov/llama.cpp)
   (practitioner implementation; pin to the release used).
 - NVIDIA TensorRT-LLM — `trtllm-build`, checkpoint converters, engine configuration
