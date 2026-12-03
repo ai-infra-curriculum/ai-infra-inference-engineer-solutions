@@ -93,6 +93,7 @@ class LoadedAdapter:
     inflight: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
     fetch_event: threading.Event = field(default_factory=threading.Event)
+    drain_event: threading.Event = field(default_factory=threading.Event)
 
     def touch(self) -> None:
         self.last_used_ns = time.monotonic_ns()
@@ -104,6 +105,8 @@ Key invariants:
 - `inflight` counts admitted-but-not-finished requests on this adapter.
 - `lock` protects state and inflight; held briefly across transitions.
 - `fetch_event` lets concurrent waiters block on a single in-flight fetch.
+- `drain_event` lets admitters that observe `DRAINING` wait for the
+  in-flight unregister to finish rather than racing it.
 
 ### 2.3 Store contract (`stores.py`)
 
@@ -185,6 +188,16 @@ class EngineClient:
         r = httpx.get(f"{self._base}/v1/models", headers=self._h, timeout=10)
         r.raise_for_status()
         return [m["id"] for m in r.json()["data"] if m["id"] != "base"]
+
+    def base_revision(self) -> str:
+        """Return the engine's base model revision so the loader can reject
+        adapters whose `AdapterSpec.base_pin` doesn't match."""
+        r = httpx.get(f"{self._base}/v1/models", headers=self._h, timeout=10)
+        r.raise_for_status()
+        for m in r.json()["data"]:
+            if m["id"] == "base":
+                return m.get("revision") or m["id"]
+        raise RuntimeError("engine did not report a base model")
 ```
 
 ### 2.5 LoaderCache (`loader.py`)
@@ -197,7 +210,7 @@ from typing import Callable
 from .models import AdapterSpec, LoadedAdapter, State
 from .stores import AdapterStore, verify_sha256, IntegrityError
 from .engine import EngineClient
-from .errors import CapacityError, UnknownAdapterError
+from .errors import CapacityError, UnknownAdapterError, BasePinMismatchError
 
 log = logging.getLogger(__name__)
 
@@ -224,6 +237,9 @@ class LoaderCache:
         self._by_alias: dict[str, LoadedAdapter] = {}
         self._order: OrderedDict[str, None] = OrderedDict()  # alias → recency
         self._mu = threading.Lock()
+        # Cache the engine's base revision once so we can reject AdapterSpecs
+        # trained against a different pin before paying for the fetch.
+        self._base_rev = engine.base_revision()
 
     # ----- Public API ---------------------------------------------------
 
@@ -232,46 +248,66 @@ class LoaderCache:
         if spec is None:
             raise UnknownAdapterError(alias)
 
-        la = self._get_or_create(alias, spec)
+        # Loop so that a thread observing DRAINING can wait for the eviction
+        # to finish and then cold-load the adapter cleanly.
+        while True:
+            la = self._get_or_create(alias, spec)
 
-        # Fast path: already resident — just bump recency and inflight.
-        with la.lock:
-            if la.state == State.RESIDENT:
-                la.inflight += 1
-                la.touch()
+            # Lock order rule: self._mu → la.lock. Never hold la.lock while
+            # acquiring self._mu, so release la.lock before calling
+            # _touch_order (which takes self._mu).
+            with la.lock:
+                if la.state == State.RESIDENT:
+                    la.inflight += 1
+                    la.touch()
+                    admit = True
+                    waiter: threading.Event | None = None
+                    is_drain = False
+                    start_fetch = False
+                elif la.state == State.DRAINING:
+                    # Eviction has committed. Do NOT admit — un-draining
+                    # would race the unregister network call. Wait for the
+                    # drain to finish, then retry as a cold load.
+                    admit = False
+                    waiter = la.drain_event
+                    is_drain = True
+                    start_fetch = False
+                elif la.state == State.FETCHING:
+                    admit = False
+                    waiter = la.fetch_event
+                    is_drain = False
+                    start_fetch = False
+                else:  # ABSENT
+                    la.state = State.FETCHING
+                    la.fetch_event.clear()
+                    admit = False
+                    waiter = None
+                    is_drain = False
+                    start_fetch = True
+
+            if admit:
                 self._touch_order(alias)
                 return la
 
-            if la.state == State.DRAINING:
-                # Someone marked this for eviction. Un-drain if we got here first.
-                la.state = State.RESIDENT
+            if start_fetch:
+                try:
+                    self._fetch_and_register(la, spec)
+                except Exception:
+                    with la.lock:
+                        la.state = State.ABSENT
+                    la.fetch_event.set()
+                    raise
+            else:
+                waiter.wait(timeout=120)
+                if is_drain:
+                    continue  # drain complete; retry from the top as a cold load
+
+            # Our fetch (or the one we waited on) is done. Admit.
+            with la.lock:
+                if la.state != State.RESIDENT:
+                    continue  # fetch failed or re-drained; retry
                 la.inflight += 1
                 la.touch()
-                self._touch_order(alias)
-                return la
-
-            # Need to fetch. Either start it or wait on someone else's fetch.
-            fetching_now = la.state == State.ABSENT
-            if fetching_now:
-                la.state = State.FETCHING
-                la.fetch_event.clear()
-
-        if fetching_now:
-            try:
-                self._fetch_and_register(la, spec)
-            except Exception:
-                with la.lock:
-                    la.state = State.ABSENT
-                la.fetch_event.set()
-                raise
-        else:
-            la.fetch_event.wait(timeout=120)
-
-        with la.lock:
-            if la.state != State.RESIDENT:
-                raise RuntimeError(f"adapter {alias} failed to become resident")
-            la.inflight += 1
-            la.touch()
             self._touch_order(alias)
             return la
 
@@ -304,10 +340,15 @@ class LoaderCache:
             return la
 
     def _fetch_and_register(self, la: LoadedAdapter, spec: AdapterSpec) -> None:
+        # Reject mismatched base pins before paying for the fetch. Co-serving
+        # an adapter trained against a different base revision returns
+        # silently wrong tokens (see exercise 01).
+        if spec.base_pin != self._base_rev:
+            raise BasePinMismatchError(spec.alias, spec.base_pin, self._base_rev)
         local = os.path.join(self._cache_dir, spec.alias, spec.version)
         self._store.fetch(spec.uri, local)
         verify_sha256(local, spec.sha256)
-        self._make_room()                     # evict LRU if needed
+        self._make_room(spec.alias)           # reserve a slot; may evict LRU
         self._engine.register(spec.alias, local)
         with la.lock:
             la.state = State.RESIDENT
@@ -315,29 +356,42 @@ class LoaderCache:
         self._touch_order(spec.alias)
         la.fetch_event.set()
 
-    def _make_room(self) -> None:
+    def _make_room(self, incoming: str) -> None:
+        # Lock order: self._mu → la.lock. FETCHING and DRAINING count as
+        # occupying a slot so two concurrent cold loads cannot both pass the
+        # capacity check and exceed max_resident.
+        victim: str | None = None
         with self._mu:
-            resident = [a for a, la in self._by_alias.items()
-                        if la.state == State.RESIDENT]
-            if len(resident) < self._max:
+            occupying = sum(
+                1 for alias, other in self._by_alias.items()
+                if alias != incoming
+                and other.state in (State.RESIDENT, State.FETCHING, State.DRAINING)
+            )
+            if occupying < self._max:
                 return
-            # Pick LRU with inflight == 0.
             for alias in list(self._order.keys()):
+                if alias == incoming:
+                    continue
                 la = self._by_alias[alias]
                 with la.lock:
                     if la.state == State.RESIDENT and la.inflight == 0:
                         la.state = State.DRAINING
+                        la.drain_event.clear()
                         victim = alias
                         break
-            else:
+            if victim is None:
                 raise CapacityError("no evictable adapters; all have inflight > 0")
 
-        # Unregister victim OUTSIDE the cache lock.
+        # Unregister victim OUTSIDE the cache lock. Admitters observing
+        # DRAINING wait on drain_event rather than un-draining, so this
+        # cannot race an admission.
+        la_victim = self._by_alias[victim]
         try:
             self._engine.unregister(victim)
         finally:
-            with self._by_alias[victim].lock:
-                self._by_alias[victim].state = State.ABSENT
+            with la_victim.lock:
+                la_victim.state = State.ABSENT
+                la_victim.drain_event.set()
             with self._mu:
                 self._order.pop(victim, None)
 
@@ -347,13 +401,25 @@ class LoaderCache:
             self._order[alias] = None
 ```
 
-Three parts of this are worth calling out:
+Five parts of this are worth calling out:
 
 - **`DRAINING` state.** An adapter chosen for eviction transitions through
   `DRAINING` before the engine unregister call. A request that arrives for
-  the same adapter during this window un-drains it (sets `state =
-  RESIDENT`) rather than racing the unregister. This eliminates the
-  canonical hot-swap race.
+  the same adapter during this window **blocks on `drain_event`** and
+  cold-loads once the unregister returns. Un-draining would race the
+  in-flight network call — the eviction thread has already released
+  `la.lock` and would proceed to `unregister` regardless of a late state
+  flip — so we wait it out instead.
+- **Consistent lock order (`self._mu` → `la.lock`).** The resident fast
+  path releases `la.lock` before calling `_touch_order` (which takes
+  `self._mu`), so no code path ever holds `la.lock` while acquiring
+  `self._mu`. This closes the AB/BA deadlock against `_make_room`, which
+  takes `self._mu` first and then per-adapter `la.lock`s.
+- **Slot reservation.** `_make_room` counts `FETCHING` and `DRAINING`
+  entries as occupying a slot (not just `RESIDENT`), so two concurrent
+  cold loads cannot both pass the capacity check and overshoot
+  `max_resident`. One wins the slot; the other either finds an evictable
+  LRU victim or raises `CapacityError` and retries.
 - **Single-flight fetch.** When multiple requests arrive for an absent
   adapter, only the first sets `state = FETCHING` and performs the pull;
   the others wait on `fetch_event`. Ten concurrent requests for a cold
