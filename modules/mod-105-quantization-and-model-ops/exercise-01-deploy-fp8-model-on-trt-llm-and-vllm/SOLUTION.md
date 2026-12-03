@@ -198,16 +198,21 @@ async def run(url, prompt, max_tokens, model):
         async with c.stream("POST", url, json={
             "model": model, "prompt": prompt, "max_tokens": max_tokens,
             "stream": True, "temperature": 0.0,
+            # Ask the server for authoritative token counts in the final chunk.
+            # Both engines may batch multiple decoded tokens into a single SSE
+            # event, so counting events would understate tokens/s.
+            "stream_options": {"include_usage": True},
         }) as r:
             async for line in r.aiter_lines():
                 if not line.startswith("data: "): continue
                 payload = line[6:]
                 if payload.strip() == "[DONE]": break
                 chunk = json.loads(payload)
-                if chunk["choices"][0].get("text"):
-                    tokens += 1
+                if chunk.get("choices") and chunk["choices"][0].get("text"):
                     if first is None:
                         first = time.perf_counter()
+                if chunk.get("usage"):
+                    tokens = chunk["usage"].get("completion_tokens", tokens)
     end = time.perf_counter()
     return {"ttft": first - t0, "itl": (end - first) / max(tokens - 1, 1),
             "total": end - t0, "tokens": tokens}

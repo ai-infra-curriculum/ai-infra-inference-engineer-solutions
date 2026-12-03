@@ -160,7 +160,7 @@ set -euo pipefail
 : "${CKPT:=./models/trtllm-ckpt}"
 : "${ENGINE:=./models/trtllm-engine}"
 : "${TP:=1}"
-: "${PRECISION:=bfloat16}"
+: "${PRECISION:=float16}"
 
 # Step 1: convert HF checkpoint into TRT-LLM's intermediate checkpoint format
 python TensorRT-LLM/examples/llama/convert_checkpoint.py \
