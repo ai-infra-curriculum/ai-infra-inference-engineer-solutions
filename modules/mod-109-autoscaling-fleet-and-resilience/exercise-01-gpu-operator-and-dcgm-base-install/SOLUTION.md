@@ -394,7 +394,7 @@ Score each item 0 (missing), 1 (partial), 2 (fully correct). Passing: ≥ 10 / 1
   https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/ — the
   upstream contract between the device plugin and the scheduler.
 - Prometheus Operator. *ServiceMonitor API.*
-  https://prometheus-operator.dev/docs/operator/api/ — reference for the
+  http://web.archive.org/web/20240613033758/https://prometheus-operator.dev/docs/operator/api/ — reference for the
   CRD the chart creates when `serviceMonitor.enabled` is true.
 - [owasp-ml-top-10](https://owasp.org/www-project-machine-learning-security-top-10/)
   — not directly invoked by this base install, but telemetry gathered here
