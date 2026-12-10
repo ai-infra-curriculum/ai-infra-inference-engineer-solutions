@@ -11,6 +11,7 @@ Navigation for reference implementations in this repository. Paired to [`ai-infr
 | [`mod-103-request-scheduling-and-batching`](modules/mod-103-request-scheduling-and-batching) | Request Scheduling, Continuous Batching, and Chunked Prefill |
 | [`mod-104-kv-cache-management`](modules/mod-104-kv-cache-management) | KV-Cache Management as a Runtime Concern |
 | [`mod-105-quantization-and-model-ops`](modules/mod-105-quantization-and-model-ops) | Quantization and Model Ops |
+| [`mod-106-multi-model-and-adapter-serving`](modules/mod-106-multi-model-and-adapter-serving) | Multi-Model, Multi-Tenant, and Multi-Adapter Serving |
 | [`mod-107-distributed-inference-topologies`](modules/mod-107-distributed-inference-topologies) | Distributed Inference Topologies and Disaggregated Serving |
 | [`mod-108-speculative-decoding-ops`](modules/mod-108-speculative-decoding-ops) | Speculative-Decoding Deployment and Operation |
 | [`mod-110-observability-slo-and-cost`](modules/mod-110-observability-slo-and-cost) | Inference Observability, SLO Engineering, and Cost per Inference |
